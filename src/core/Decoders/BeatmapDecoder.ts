@@ -1,4 +1,4 @@
-import { Beatmap } from 'osu-classes';
+import { Beatmap, HitObject, HitSample, ISlidableObject, SamplePoint, SampleSet } from 'osu-classes';
 
 import {
   BeatmapGeneralDecoder,
@@ -25,6 +25,11 @@ export class BeatmapDecoder extends SectionDecoder<Beatmap> {
    * to correct timing changes that were applied at a game client level.
    */
   static readonly EARLY_VERSION_TIMING_OFFSET = 24;
+
+  /**
+   * Timing leniency (in ms) when resolving sample control points, matching osu! LegacyBeatmapDecoder.
+   */
+  static readonly CONTROL_POINT_LENIENCY = 5;
 
   /** 
    * Current offset for all time values.
@@ -123,9 +128,12 @@ export class BeatmapDecoder extends SectionDecoder<Beatmap> {
     // Flush last control point group.
     BeatmapTimingPointDecoder.flushPendingPoints();
 
-    // Apply default values to the all hit objects.
+    // Apply default values and sample control points to all hit objects.
     for (let i = 0; i < beatmap.hitObjects.length; ++i) {
-      beatmap.hitObjects[i].applyDefaults(beatmap.controlPoints, beatmap.difficulty);
+      const hitObject = beatmap.hitObjects[i];
+
+      hitObject.applyDefaults(beatmap.controlPoints, beatmap.difficulty);
+      this._applySamples(hitObject, beatmap);
     }
 
     // Use stable sorting to keep objects in the right order.
@@ -147,6 +155,60 @@ export class BeatmapDecoder extends SectionDecoder<Beatmap> {
     }
 
     return beatmap;
+  }
+
+  protected _applySamples(hitObject: HitObject, beatmap: Beatmap): void {
+    const leniency = BeatmapDecoder.CONTROL_POINT_LENIENCY;
+    const defaultSet = SampleSet[beatmap.general.sampleSet] || SampleSet[SampleSet.Normal];
+    const noneSet = SampleSet[SampleSet.None];
+
+    const applyPoint = (samples: HitSample[], point: SamplePoint): void => {
+      for (let i = 0; i < samples.length; ++i) {
+        const sample = samples[i];
+
+        if (!sample.sampleSet || sample.sampleSet === noneSet) {
+          sample.sampleSet = point.sampleSet && point.sampleSet !== noneSet
+            ? point.sampleSet
+            : defaultSet;
+        }
+
+        if (!sample.customIndex) {
+          sample.customIndex = point.customIndex;
+        }
+
+        if (!sample.volume) {
+          sample.volume = point.volume;
+        }
+
+        if (sample.customIndex >= 2) {
+          sample.suffix = String(sample.customIndex);
+        }
+      }
+    };
+
+    const slidable = hitObject as HitObject & Partial<ISlidableObject>;
+
+    if (Array.isArray(slidable.nodeSamples) && slidable.nodeSamples.length > 0) {
+      const bodyPoint = beatmap.controlPoints.samplePointAt(hitObject.startTime + leniency + 1);
+
+      applyPoint(hitObject.samples, bodyPoint);
+
+      const spans = Math.max(1, slidable.nodeSamples.length - 1);
+      const duration = slidable.duration ?? 0;
+
+      for (let i = 0; i < slidable.nodeSamples.length; ++i) {
+        const time = hitObject.startTime + i * duration / spans + leniency;
+        const nodePoint = beatmap.controlPoints.samplePointAt(time);
+
+        applyPoint(slidable.nodeSamples[i], nodePoint);
+      }
+    }
+    else {
+      const endTime = (hitObject as HitObject & { endTime?: number }).endTime ?? hitObject.startTime;
+      const point = beatmap.controlPoints.samplePointAt(endTime + leniency);
+
+      applyPoint(hitObject.samples, point);
+    }
   }
 
   protected _parseSectionData(line: string, beatmap: Beatmap): void {

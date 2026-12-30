@@ -52,6 +52,11 @@ export abstract class BeatmapHitObjectDecoder {
 
     const bankInfo = new SampleBank();
 
+    // Inherit from timing point unless explicitly overridden by hitSample/edgeSets
+    bankInfo.normalSet = SampleSet.None;
+    bankInfo.additionSet = SampleSet.None;
+    bankInfo.volume = 0;
+
     this.addExtras(data.slice(5), hitObject, bankInfo, offset, beatmap.fileFormat);
     this.addComboOffset(hitObject, beatmap);
 
@@ -555,11 +560,7 @@ export abstract class BeatmapHitObjectDecoder {
         : SampleSet[bankInfo.normalSet];
 
       sound.volume = bankInfo.volume;
-      sound.customIndex = 0;
-
-      if (bankInfo.customIndex >= 2) {
-        sound.customIndex = bankInfo.customIndex;
-      }
+      sound.customIndex = bankInfo.customIndex > 0 ? bankInfo.customIndex : 0;
     });
 
     return soundTypes;
